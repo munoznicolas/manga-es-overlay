@@ -8,6 +8,8 @@
   let toolbarEl = null;
   let statusEl = null;
   let bubblesHidden = false;
+  let captureState = null;
+  let scrollRafPending = false;
 
   const STYLES = `
     :host {
@@ -18,6 +20,8 @@
       inset: 0;
       z-index: 2147483645;
       pointer-events: none;
+      overflow: visible;
+      will-change: transform;
       font-family: "Comic Sans MS", "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
     }
     .overlay-layer.hidden {
@@ -177,12 +181,73 @@
     }
   }
 
+  function findScrollContainer() {
+    const centerEl = document.elementFromPoint(
+      Math.floor(window.innerWidth / 2),
+      Math.floor(window.innerHeight / 2)
+    );
+    let el = centerEl;
+    while (el && el !== document.body && el !== document.documentElement) {
+      const style = window.getComputedStyle(el);
+      const canScrollY =
+        (style.overflowY === 'auto' || style.overflowY === 'scroll' || style.overflowY === 'overlay') &&
+        el.scrollHeight > el.clientHeight + 2;
+      const canScrollX =
+        (style.overflowX === 'auto' || style.overflowX === 'scroll' || style.overflowX === 'overlay') &&
+        el.scrollWidth > el.clientWidth + 2;
+      if (canScrollY || canScrollX) {
+        return el;
+      }
+      el = el.parentElement;
+    }
+    return null;
+  }
+
+  function snapshotCapturePosition() {
+    const scrollEl = findScrollContainer();
+    captureState = {
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      windowScrollX: window.scrollX,
+      windowScrollY: window.scrollY,
+      scrollEl,
+      elScrollLeft: scrollEl ? scrollEl.scrollLeft : 0,
+      elScrollTop: scrollEl ? scrollEl.scrollTop : 0
+    };
+  }
+
+  function syncOverlayScroll() {
+    if (!layerEl || !captureState) return;
+    const dx =
+      (window.scrollX - captureState.windowScrollX) +
+      (captureState.scrollEl && captureState.scrollEl.isConnected
+        ? captureState.scrollEl.scrollLeft - captureState.elScrollLeft
+        : 0);
+    const dy =
+      (window.scrollY - captureState.windowScrollY) +
+      (captureState.scrollEl && captureState.scrollEl.isConnected
+        ? captureState.scrollEl.scrollTop - captureState.elScrollTop
+        : 0);
+    layerEl.style.transform = `translate3d(${-dx}px, ${-dy}px, 0)`;
+  }
+
+  function scheduleScrollSync() {
+    if (!captureState || scrollRafPending) return;
+    scrollRafPending = true;
+    requestAnimationFrame(() => {
+      scrollRafPending = false;
+      syncOverlayScroll();
+    });
+  }
+
   function clearOverlay() {
     if (!shadowRoot) return;
     layerEl.innerHTML = '';
+    layerEl.style.transform = '';
     layerEl.classList.remove('hidden');
     toolbarEl.classList.add('hidden');
     bubblesHidden = false;
+    captureState = null;
   }
 
   function showStatus(text, isError = false) {
@@ -203,6 +268,11 @@
       return;
     }
 
+    if (!captureState) {
+      snapshotCapturePosition();
+    }
+
+    const { viewportWidth, viewportHeight } = captureState;
     const fragment = document.createDocumentFragment();
     const created = [];
 
@@ -210,10 +280,10 @@
       const [ymin, xmin, ymax, xmax] = bubble.box_2d;
       const box = document.createElement('div');
       box.className = `bubble ${bubble.kind || 'dialogue'}`;
-      box.style.top = `${ymin / 10}%`;
-      box.style.left = `${xmin / 10}%`;
-      box.style.height = `${Math.max(2, (ymax - ymin) / 10)}%`;
-      box.style.width = `${Math.max(2, (xmax - xmin) / 10)}%`;
+      box.style.top = `${(ymin / 1000) * viewportHeight}px`;
+      box.style.left = `${(xmin / 1000) * viewportWidth}px`;
+      box.style.height = `${Math.max(20, ((ymax - ymin) / 1000) * viewportHeight)}px`;
+      box.style.width = `${Math.max(24, ((xmax - xmin) / 1000) * viewportWidth)}px`;
       box.textContent = bubble.spanish;
       if (bubble.original) {
         box.title = `Original: ${bubble.original} (hover fades overlay)`;
@@ -225,6 +295,7 @@
     await new Promise((resolve) => {
       requestAnimationFrame(() => {
         layerEl.appendChild(fragment);
+        syncOverlayScroll();
         for (const el of created) {
           fitTextToBox(el);
         }
@@ -234,6 +305,8 @@
 
     showStatus(`${bubbles.length} ${bubbles.length === 1 ? 'bubble' : 'bubbles'} translated · Esc to clear`);
   }
+
+  window.addEventListener('scroll', scheduleScrollSync, { capture: true, passive: true });
 
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && toolbarEl && !toolbarEl.classList.contains('hidden')) {
@@ -253,6 +326,7 @@
         layerEl.classList.add('hidden');
         toolbarEl.classList.add('hidden');
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        snapshotCapturePosition();
         sendResponse({ ok: true });
         return;
       }
