@@ -162,14 +162,22 @@ export async function translateMangaImage({ apiKey, model = DEFAULT_MODEL, image
 
   let response;
   for (let attempt = 0; attempt < 2; attempt++) {
-    response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey.trim()
-      },
-      body: requestBody
-    });
+    try {
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey.trim()
+        },
+        body: requestBody,
+        signal: AbortSignal.timeout(35000)
+      });
+    } catch (err) {
+      if (err?.name === 'TimeoutError') {
+        throw new Error('Request timed out after 35s. Try switching to a faster Flash-Lite model.');
+      }
+      throw err;
+    }
 
     if (response.status !== 503 || attempt === 1) break;
     await new Promise((resolve) => setTimeout(resolve, 1500));

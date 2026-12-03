@@ -110,8 +110,20 @@ async function captureTabImage(windowId) {
   });
 }
 
+const LOCK_TTL_MS = 45000;
+
+async function isTranslationLocked() {
+  const { translatingSince = 0 } = await chrome.storage.session.get('translatingSince');
+  if (!translatingSince) return false;
+  if (Date.now() - translatingSince > LOCK_TTL_MS) {
+    await setBusy(false);
+    return false;
+  }
+  return true;
+}
+
 async function setBusy(busy) {
-  await chrome.storage.session.set({ isTranslating: busy });
+  await chrome.storage.session.set({ translatingSince: busy ? Date.now() : 0 });
   await chrome.action.setBadgeText({ text: busy ? '...' : '' });
   if (busy) {
     await chrome.action.setBadgeBackgroundColor({ color: '#c83e2b' });
@@ -119,9 +131,8 @@ async function setBusy(busy) {
 }
 
 async function handleTranslateInPage(tab) {
-  const { isTranslating = false } = await chrome.storage.session.get('isTranslating');
-  if (isTranslating) {
-    return { ok: false, error: 'A translation is already in progress.' };
+  if (await isTranslationLocked()) {
+    return { ok: false, error: 'A translation is already in progress. Click Clear to cancel/reset.' };
   }
 
   const settings = await getSettings();
@@ -179,9 +190,8 @@ async function handleTranslateInPage(tab) {
 }
 
 async function handleTranslateForSidePanel() {
-  const { isTranslating = false } = await chrome.storage.session.get('isTranslating');
-  if (isTranslating) {
-    return { ok: false, error: 'A translation is already in progress.' };
+  if (await isTranslationLocked()) {
+    return { ok: false, error: 'A translation is already in progress. Click Clear in the popup to reset.' };
   }
 
   const settings = await getSettings();
@@ -246,6 +256,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       if (message?.type === 'CLEAR_OVERLAY') {
+        await setBusy(false);
         const tab = await getActiveTab();
         try {
           await chrome.tabs.sendMessage(tab.id, { type: 'CLEAR_OVERLAY' });
