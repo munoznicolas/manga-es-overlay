@@ -60,6 +60,49 @@ async function ensureContentScript(tabId) {
   }
 }
 
+const MAX_IMAGE_DIMENSION = 1280;
+const JPEG_QUALITY = 0.78;
+
+async function blobToDataUrl(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return `data:${blob.type || 'image/jpeg'};base64,${btoa(binary)}`;
+}
+
+async function downscaleImageDataUrl(dataUrl, maxDimension = MAX_IMAGE_DIMENSION, quality = JPEG_QUALITY) {
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const bitmap = await createImageBitmap(blob);
+
+    const { width, height } = bitmap;
+    const longest = Math.max(width, height);
+    if (longest <= maxDimension) {
+      bitmap.close();
+      return dataUrl;
+    }
+
+    const scale = maxDimension / longest;
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+
+    const canvas = new OffscreenCanvas(targetW, targetH);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    bitmap.close();
+
+    const resizedBlob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
+    return await blobToDataUrl(resizedBlob);
+  } catch (err) {
+    console.warn('Image downscale failed, using original capture:', err);
+    return dataUrl;
+  }
+}
+
 async function captureTabImage(windowId) {
   return await chrome.tabs.captureVisibleTab(windowId, {
     format: 'jpeg',
@@ -103,13 +146,14 @@ async function handleTranslateInPage(tab) {
   try {
     // Hide any existing overlay briefly so we capture the clean English manga page
     await chrome.tabs.sendMessage(tab.id, { type: 'PREPARE_CAPTURE' });
-    const imageDataUrl = await captureTabImage(tab.windowId);
+    const rawImageDataUrl = await captureTabImage(tab.windowId);
     await chrome.tabs.sendMessage(tab.id, { type: 'SHOW_LOADING' });
 
+    const apiImageDataUrl = await downscaleImageDataUrl(rawImageDataUrl);
     const bubbles = await translateMangaImage({
       apiKey: settings.apiKey,
       model: settings.model,
-      imageDataUrl,
+      imageDataUrl: apiImageDataUrl,
       includeSfx: settings.includeSfx
     });
 
@@ -153,10 +197,11 @@ async function handleTranslateForSidePanel() {
   await setBusy(true);
   try {
     const imageDataUrl = await captureTabImage(tab.windowId);
+    const apiImageDataUrl = await downscaleImageDataUrl(imageDataUrl);
     const bubbles = await translateMangaImage({
       apiKey: settings.apiKey,
       model: settings.model,
-      imageDataUrl,
+      imageDataUrl: apiImageDataUrl,
       includeSfx: settings.includeSfx
     });
 
