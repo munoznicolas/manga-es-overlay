@@ -1,5 +1,40 @@
 export const DEFAULT_MODEL = 'gemini-3.8-flash';
 
+const NON_VISION_MODEL_PATTERNS = [
+  /tts/i,
+  /audio/i,
+  /live/i,
+  /embedding/i,
+  /\baqa\b/i,
+  /transcribe/i,
+  /image-generation/i,
+  /-image(?:-|$)/i,
+  /robotics/i,
+  /computer-use/i,
+  /^gemini-1\.0-pro/i,
+  /^gemini-pro$/i
+];
+
+function isVisionCapableGeminiModel(m) {
+  if (typeof m?.name !== 'string' || !m.name.startsWith('models/gemini')) return false;
+  if (!Array.isArray(m.supportedGenerationMethods) || !m.supportedGenerationMethods.includes('generateContent')) {
+    return false;
+  }
+
+  // If the API provides inputModalities metadata, require IMAGE input
+  if (Array.isArray(m.inputModalities) && m.inputModalities.length > 0) {
+    const hasImage = m.inputModalities.some((mod) => String(mod).toUpperCase() === 'IMAGE');
+    if (!hasImage) return false;
+  }
+
+  const id = m.name.replace(/^models\//, '');
+  if (NON_VISION_MODEL_PATTERNS.some((pattern) => pattern.test(id))) {
+    return false;
+  }
+
+  return true;
+}
+
 export async function listAvailableModels(apiKey) {
   if (!apiKey || !apiKey.trim()) {
     throw new Error('Enter your API key first to load available models.');
@@ -26,13 +61,7 @@ export async function listAvailableModels(apiKey) {
   const models = Array.isArray(data?.models) ? data.models : [];
 
   return models
-    .filter(
-      (m) =>
-        typeof m.name === 'string' &&
-        m.name.startsWith('models/gemini') &&
-        Array.isArray(m.supportedGenerationMethods) &&
-        m.supportedGenerationMethods.includes('generateContent')
-    )
+    .filter(isVisionCapableGeminiModel)
     .map((m) => ({
       id: m.name.replace(/^models\//, ''),
       label: m.displayName ? `${m.displayName} (${m.name.replace(/^models\//, '')})` : m.name.replace(/^models\//, '')
