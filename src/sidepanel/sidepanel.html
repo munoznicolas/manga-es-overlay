@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Manga ES Side Panel</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-title">
+        <span class="badge">PDF / SIDE PANEL</span>
+        <h1>Manga ES Reader</h1>
+      </div>
+      <div class="topbar-actions">
+        <button id="translate-btn" class="btn primary" type="button">
+          Translate Current Tab
+        </button>
+        <button id="toggle-btn" class="btn ghost" type="button" disabled>
+          Hide Overlay
+        </button>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite">
+        Open your manga PDF or web page on the left, then click Translate Current Tab.
+      </p>
+    </header>
+
+    <main class="content">
+      <section id="stage-wrap" class="stage-wrap hidden">
+        <div id="stage" class="stage">
+          <img id="page-img" alt="Captured manga page" />
+          <div id="bubble-layer" class="bubble-layer"></div>
+        </div>
+      </section>
+
+      <section id="transcript-wrap" class="transcript-wrap hidden">
+        <h2>Translated Text</h2>
+        <ol id="transcript-list" class="transcript-list"></ol>
+      </section>
+    </main>
+
+    <script src="sidepanel.js" type="module"></script>
+  </body>
+</html>
