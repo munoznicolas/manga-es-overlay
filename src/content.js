@@ -66,11 +66,13 @@
       bottom: 16px;
       z-index: 2147483647;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 6px;
-      padding: 8px 10px;
-      border-radius: 999px;
-      background: rgba(20, 20, 24, 0.92);
+      max-width: min(560px, calc(100vw - 32px));
+      padding: 8px 12px;
+      border-radius: 14px;
+      background: rgba(20, 20, 24, 0.94);
       color: #f8f8f8;
       box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
       font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -81,15 +83,16 @@
       display: none;
     }
     .toolbar-status {
-      padding: 0 6px;
+      padding: 2px 4px;
       color: #e5e7eb;
-      max-width: 240px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      line-height: 1.35;
+      white-space: normal;
+      word-break: break-word;
+      user-select: text;
     }
     .toolbar-status.error {
       color: #fca5a5;
+      flex: 1 1 100%;
     }
     .toolbar button {
       appearance: none;

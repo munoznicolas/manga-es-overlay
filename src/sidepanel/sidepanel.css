@@ -88,7 +88,11 @@ h1 {
 .status {
   margin: 0;
   font-size: 12px;
+  line-height: 1.35;
   color: #52525b;
+  white-space: normal;
+  word-break: break-word;
+  user-select: text;
 }
 
 .status.error {

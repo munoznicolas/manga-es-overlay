@@ -108,36 +108,43 @@ export async function translateMangaImage({ apiKey, model = DEFAULT_MODEL, image
   const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.trim() || DEFAULT_MODEL)}:generateContent`;
-
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey.trim()
-    },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            {
-              inline_data: {
-                mime_type: mimeType,
-                data: base64Data
-              }
-            },
-            {
-              text: buildPrompt(includeSfx)
+  const requestBody = JSON.stringify({
+    contents: [
+      {
+        parts: [
+          {
+            inline_data: {
+              mime_type: mimeType,
+              data: base64Data
             }
-          ]
-        }
-      ],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA
+          },
+          {
+            text: buildPrompt(includeSfx)
+          }
+        ]
       }
-    })
+    ],
+    generationConfig: {
+      temperature: 0.2,
+      responseMimeType: 'application/json',
+      responseSchema: RESPONSE_SCHEMA
+    }
   });
+
+  let response;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey.trim()
+      },
+      body: requestBody
+    });
+
+    if (response.status !== 503 || attempt === 1) break;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
 
   if (!response.ok) {
     let message = `Gemini API error (${response.status})`;
