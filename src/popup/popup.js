@@ -1,6 +1,8 @@
-import { listAvailableModels, DEFAULT_MODEL } from '../gemini.js';
+import { listAvailableModels, DEFAULT_MODEL, DEFAULT_SOURCE_LANGUAGE } from '../gemini.js';
 
 const apiKeyInput = document.getElementById('api-key');
+const sourceLanguageSelect = document.getElementById('source-language');
+const langBadge = document.getElementById('lang-badge');
 const modelSelect = document.getElementById('model');
 const refreshModelsBtn = document.getElementById('refresh-models-btn');
 const includeSfxCheckbox = document.getElementById('include-sfx');
@@ -11,6 +13,11 @@ const clearBtn = document.getElementById('clear-btn');
 const statusEl = document.getElementById('status');
 
 const RETIRED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro']);
+
+function updateLangBadge(code) {
+  const short = (code || DEFAULT_SOURCE_LANGUAGE).toUpperCase();
+  langBadge.textContent = `${short} → ES`;
+}
 
 function setStatus(text, tone = '') {
   statusEl.textContent = text;
@@ -61,10 +68,16 @@ async function refreshModels(preferredModel, silent = false) {
 }
 
 async function loadSettings() {
-  const { apiKey = '', model = DEFAULT_MODEL, includeSfx = false } =
-    await chrome.storage.local.get(['apiKey', 'model', 'includeSfx']);
+  const {
+    apiKey = '',
+    model = DEFAULT_MODEL,
+    sourceLanguage = DEFAULT_SOURCE_LANGUAGE,
+    includeSfx = false
+  } = await chrome.storage.local.get(['apiKey', 'model', 'sourceLanguage', 'includeSfx']);
 
   apiKeyInput.value = apiKey;
+  sourceLanguageSelect.value = sourceLanguage;
+  updateLangBadge(sourceLanguage);
   includeSfxCheckbox.checked = Boolean(includeSfx);
 
   const safeModel = RETIRED_MODELS.has(model) ? DEFAULT_MODEL : model;
@@ -87,6 +100,11 @@ async function loadSettings() {
   }
 }
 
+sourceLanguageSelect.addEventListener('change', async () => {
+  updateLangBadge(sourceLanguageSelect.value);
+  await chrome.storage.local.set({ sourceLanguage: sourceLanguageSelect.value });
+});
+
 refreshModelsBtn.addEventListener('click', async () => {
   await refreshModels(modelSelect.value, false);
 });
@@ -95,6 +113,7 @@ saveBtn.addEventListener('click', async () => {
   await chrome.storage.local.set({
     apiKey: apiKeyInput.value.trim(),
     model: modelSelect.value,
+    sourceLanguage: sourceLanguageSelect.value,
     includeSfx: includeSfxCheckbox.checked
   });
   if (apiKeyInput.value.trim()) {
@@ -113,6 +132,7 @@ translateBtn.addEventListener('click', async () => {
   await chrome.storage.local.set({
     apiKey: apiKeyInput.value.trim(),
     model: modelSelect.value,
+    sourceLanguage: sourceLanguageSelect.value,
     includeSfx: includeSfxCheckbox.checked
   });
 

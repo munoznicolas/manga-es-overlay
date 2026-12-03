@@ -1,4 +1,13 @@
 export const DEFAULT_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_SOURCE_LANGUAGE = 'auto';
+
+const LANGUAGE_LABELS = {
+  auto: 'the source language (English, Korean, Japanese, or Chinese)',
+  en: 'English',
+  ko: 'Korean (manhwa/webtoon Hangul)',
+  ja: 'Japanese (manga, including vertical text and furigana)',
+  zh: 'Chinese (manhua, Simplified or Traditional)'
+};
 
 const NON_VISION_MODEL_PATTERNS = [
   /tts/i,
@@ -79,22 +88,22 @@ const RESPONSE_SCHEMA = {
   properties: {
     bubbles: {
       type: 'ARRAY',
-      description: 'All English manga speech bubbles, narration boxes, and captions visible in the image.',
+      description: 'All comic/manga/manhwa speech bubbles, narration boxes, and captions visible in the image.',
       items: {
         type: 'OBJECT',
         properties: {
           box_2d: {
             type: 'ARRAY',
             items: { type: 'INTEGER' },
-            description: 'Tight bounding box [ymin, xmin, ymax, xmax] normalized to 0-1000 around the English text inside the speech bubble or box.'
+            description: 'Tight bounding box [ymin, xmin, ymax, xmax] normalized to 0-1000 around the text inside the speech bubble or box.'
           },
           original: {
             type: 'STRING',
-            description: 'The original English text found in this region.'
+            description: 'The original text found in this region.'
           },
           spanish: {
             type: 'STRING',
-            description: 'Natural, idiomatic Spanish translation suitable for manga dialogue.'
+            description: 'Natural, idiomatic Spanish translation suitable for comic/manga dialogue.'
           },
           kind: {
             type: 'STRING',
@@ -109,25 +118,32 @@ const RESPONSE_SCHEMA = {
   required: ['bubbles']
 };
 
-function buildPrompt(includeSfx) {
+function buildPrompt(includeSfx, sourceLanguage = DEFAULT_SOURCE_LANGUAGE) {
+  const sourceDesc = LANGUAGE_LABELS[sourceLanguage] || LANGUAGE_LABELS.auto;
   const sfxRule = includeSfx
-    ? 'Include prominent English sound effects (kind: "sfx") as well as dialogue and narration boxes.'
+    ? 'Include prominent sound effects (kind: "sfx") as well as dialogue and narration boxes.'
     : 'Skip decorative background sound effects (SFX); only include speech bubbles, thought bubbles, and narration/caption boxes.';
 
   return [
-    'You are an expert manga translator translating from English to natural, fluent Spanish.',
-    'Analyze this screenshot of a manga page.',
-    'Ignore browser UI, toolbars, scrollbars, watermarks, or website menus outside the manga artwork.',
+    `You are an expert manga, manhwa, and manhua translator translating from ${sourceDesc} to natural, fluent Spanish.`,
+    'Analyze this screenshot of a comic/manga page.',
+    'Ignore browser UI, toolbars, scrollbars, watermarks, or website menus outside the artwork.',
     sfxRule,
-    'For every English text region in the manga:',
+    `For every text region in ${sourceDesc} inside the artwork:`,
     '1. Return a tight bounding box box_2d as [ymin, xmin, ymax, xmax] with integers from 0 to 1000.',
-    '2. Keep each speech bubble as ONE combined entry (do not split lines of the same bubble into separate boxes).',
+    '2. Keep each speech bubble as ONE combined entry (do not split lines or vertical columns of the same bubble into separate boxes).',
     '3. Translate into natural, concise Spanish that fits comfortably inside the bubble (keep punctuation like ¡! and ¿?).',
-    'If there is no English manga text visible, return {"bubbles": []}.'
+    'If there is no comic/manga text visible, return {"bubbles": []}.'
   ].join('\n');
 }
 
-export async function translateMangaImage({ apiKey, model = DEFAULT_MODEL, imageDataUrl, includeSfx = false }) {
+export async function translateMangaImage({
+  apiKey,
+  model = DEFAULT_MODEL,
+  imageDataUrl,
+  includeSfx = false,
+  sourceLanguage = DEFAULT_SOURCE_LANGUAGE
+}) {
   if (!apiKey || !apiKey.trim()) {
     throw new Error('Missing Gemini API key. Open the extension popup to add your Google AI Studio API key.');
   }
@@ -148,7 +164,7 @@ export async function translateMangaImage({ apiKey, model = DEFAULT_MODEL, image
             }
           },
           {
-            text: buildPrompt(includeSfx)
+            text: buildPrompt(includeSfx, sourceLanguage)
           }
         ]
       }

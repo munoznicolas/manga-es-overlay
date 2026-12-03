@@ -199,7 +199,7 @@
     layerEl.innerHTML = '';
 
     if (!bubbles || bubbles.length === 0) {
-      showStatus('No English manga text detected on screen.');
+      showStatus('No manga text detected on screen.');
       return;
     }
 

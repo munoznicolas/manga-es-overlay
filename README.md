@@ -1,8 +1,10 @@
 # Manga ES Overlay
 
-A personal Chrome extension (Manifest V3) that translates English manga pages into Spanish using Google Gemini vision models.
+A personal Chrome extension (Manifest V3) that translates English, Korean, Japanese, and Chinese manga/manhwa/manhua pages into Spanish using Google Gemini vision models.
 
 ## Features
+
+- **Multi-language source selector:** Supports Auto-detect, English, Korean (한국어), Japanese (日本語), and Chinese (中文) → Spanish.
 
 - **In-Page Overlay Mode:** Translates speech bubbles and narration boxes directly on top of web-based manga readers (`Alt + T` or click **Translate Page (Overlay)**).
 - **Side Panel Mode (PDF-friendly):** Works with Chrome's built-in PDF viewer (and local `.pdf` files) by capturing the current tab and rendering the Spanish overlay + full text list in Chrome's Side Panel.

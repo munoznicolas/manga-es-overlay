@@ -104,8 +104,8 @@ translateBtn.addEventListener('click', async () => {
     renderResult(response);
     setStatus(
       response.bubbles.length > 0
-        ? `Translated ${response.bubbles.length} regions. Hover any bubble to peek at the English.`
-        : 'No English manga text detected on screen.',
+        ? `Translated ${response.bubbles.length} regions. Hover any bubble to peek at the original.`
+        : 'No manga text detected on screen.',
       'success'
     );
   } catch (err) {

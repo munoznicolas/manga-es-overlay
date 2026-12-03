@@ -10,7 +10,7 @@
     <main class="panel">
       <header class="header">
         <div class="title-row">
-          <span class="badge">EN → ES</span>
+          <span id="lang-badge" class="badge">AUTO → ES</span>
           <h1>Manga ES Overlay</h1>
         </div>
         <p class="subtitle">Shortcut: <kbd>Alt</kbd> + <kbd>T</kbd> · Press <kbd>Esc</kbd> to clear</p>
@@ -43,6 +43,17 @@
             autocomplete="off"
             spellcheck="false"
           />
+        </label>
+
+        <label class="field">
+          <span>Source Language</span>
+          <select id="source-language">
+            <option value="auto">Auto-detect</option>
+            <option value="en">English</option>
+            <option value="ko">Korean (한국어)</option>
+            <option value="ja">Japanese (日本語)</option>
+            <option value="zh">Chinese (中文)</option>
+          </select>
         </label>
 
         <label class="field">

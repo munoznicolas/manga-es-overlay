@@ -1,8 +1,9 @@
-import { translateMangaImage, DEFAULT_MODEL } from './gemini.js';
+import { translateMangaImage, DEFAULT_MODEL, DEFAULT_SOURCE_LANGUAGE } from './gemini.js';
 
 const DEFAULT_SETTINGS = {
   apiKey: '',
   model: DEFAULT_MODEL,
+  sourceLanguage: DEFAULT_SOURCE_LANGUAGE,
   includeSfx: false
 };
 
@@ -165,7 +166,8 @@ async function handleTranslateInPage(tab) {
       apiKey: settings.apiKey,
       model: settings.model,
       imageDataUrl: apiImageDataUrl,
-      includeSfx: settings.includeSfx
+      includeSfx: settings.includeSfx,
+      sourceLanguage: settings.sourceLanguage
     });
 
     await chrome.tabs.sendMessage(tab.id, {
@@ -212,7 +214,8 @@ async function handleTranslateForSidePanel() {
       apiKey: settings.apiKey,
       model: settings.model,
       imageDataUrl: apiImageDataUrl,
-      includeSfx: settings.includeSfx
+      includeSfx: settings.includeSfx,
+      sourceLanguage: settings.sourceLanguage
     });
 
     return {
