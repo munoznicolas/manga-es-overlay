@@ -168,7 +168,7 @@ sidepanelBtn.addEventListener('click', async () => {
 clearBtn.addEventListener('click', async () => {
   try {
     await chrome.runtime.sendMessage({ type: 'CLEAR_OVERLAY' });
-    setStatus('Overlay cleared.');
+    setStatus('Overlay and page cache cleared.');
   } catch (err) {
     setStatus(err.message || 'Could not clear overlay.', 'error');
   }

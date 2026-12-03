@@ -3,12 +3,19 @@
   window.__MANGA_ES_OVERLAY_INITIALIZED__ = true;
 
   const HOST_ID = 'manga-es-overlay-host';
+  const CACHE_PREFIX = 'mangaCache:';
+  const CACHE_INDEX_KEY = 'mangaCacheIndex';
+  const MAX_CACHED_PAGES = 60;
+
   let shadowRoot = null;
   let layerEl = null;
   let toolbarEl = null;
   let statusEl = null;
+  let toggleBtn = null;
   let bubblesHidden = false;
   let captureState = null;
+  let activeScrollEl = null;
+  let activeBubbles = [];
   let scrollRafPending = false;
 
   const STYLES = `
@@ -17,7 +24,10 @@
     }
     .overlay-layer {
       position: fixed;
-      inset: 0;
+      top: 0;
+      left: 0;
+      width: 0;
+      height: 0;
       z-index: 2147483645;
       pointer-events: none;
       overflow: visible;
@@ -121,6 +131,10 @@
     }
   `;
 
+  function getPageCacheKey() {
+    return `${CACHE_PREFIX}${window.location.origin}${window.location.pathname}${window.location.search}`;
+  }
+
   function ensureHost() {
     let host = document.getElementById(HOST_ID);
     if (host && shadowRoot) return;
@@ -145,7 +159,7 @@
     statusEl = document.createElement('span');
     statusEl.className = 'toolbar-status';
 
-    const toggleBtn = document.createElement('button');
+    toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.textContent = 'Hide';
     toggleBtn.addEventListener('click', () => {
@@ -162,12 +176,19 @@
       await chrome.runtime.sendMessage({ type: 'TRANSLATE_IN_PAGE' });
     });
 
+    const clearCacheBtn = document.createElement('button');
+    clearCacheBtn.type = 'button';
+    clearCacheBtn.textContent = 'Clear Cache';
+    clearCacheBtn.addEventListener('click', async () => {
+      await clearOverlayAndCache();
+    });
+
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.textContent = 'Close';
-    closeBtn.addEventListener('click', clearOverlay);
+    closeBtn.addEventListener('click', hideOverlay);
 
-    toolbarEl.append(statusEl, toggleBtn, retryBtn, closeBtn);
+    toolbarEl.append(statusEl, toggleBtn, retryBtn, clearCacheBtn, closeBtn);
     shadowRoot.appendChild(toolbarEl);
   }
 
@@ -203,36 +224,34 @@
     return null;
   }
 
+  function getScrollOffsets() {
+    if (!activeScrollEl || !activeScrollEl.isConnected) {
+      activeScrollEl = findScrollContainer();
+    }
+    const scrollX = window.scrollX + (activeScrollEl ? activeScrollEl.scrollLeft : 0);
+    const scrollY = window.scrollY + (activeScrollEl ? activeScrollEl.scrollTop : 0);
+    return { scrollX, scrollY };
+  }
+
   function snapshotCapturePosition() {
-    const scrollEl = findScrollContainer();
+    activeScrollEl = findScrollContainer();
+    const { scrollX, scrollY } = getScrollOffsets();
     captureState = {
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
-      windowScrollX: window.scrollX,
-      windowScrollY: window.scrollY,
-      scrollEl,
-      elScrollLeft: scrollEl ? scrollEl.scrollLeft : 0,
-      elScrollTop: scrollEl ? scrollEl.scrollTop : 0
+      scrollX,
+      scrollY
     };
   }
 
   function syncOverlayScroll() {
-    if (!layerEl || !captureState) return;
-    const dx =
-      (window.scrollX - captureState.windowScrollX) +
-      (captureState.scrollEl && captureState.scrollEl.isConnected
-        ? captureState.scrollEl.scrollLeft - captureState.elScrollLeft
-        : 0);
-    const dy =
-      (window.scrollY - captureState.windowScrollY) +
-      (captureState.scrollEl && captureState.scrollEl.isConnected
-        ? captureState.scrollEl.scrollTop - captureState.elScrollTop
-        : 0);
-    layerEl.style.transform = `translate3d(${-dx}px, ${-dy}px, 0)`;
+    if (!layerEl || activeBubbles.length === 0) return;
+    const { scrollX, scrollY } = getScrollOffsets();
+    layerEl.style.transform = `translate3d(${-scrollX}px, ${-scrollY}px, 0)`;
   }
 
   function scheduleScrollSync() {
-    if (!captureState || scrollRafPending) return;
+    if (activeBubbles.length === 0 || scrollRafPending) return;
     scrollRafPending = true;
     requestAnimationFrame(() => {
       scrollRafPending = false;
@@ -240,14 +259,92 @@
     });
   }
 
-  function clearOverlay() {
+  function boxesOverlapSignificantly(a, b) {
+    const xOverlap = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+    const yOverlap = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+    const intersection = xOverlap * yOverlap;
+    if (intersection <= 0) return false;
+    const minArea = Math.min(a.width * a.height, b.width * b.height);
+    return minArea > 0 && intersection / minArea >= 0.45;
+  }
+
+  function mergeBubbles(existing, incoming) {
+    const kept = existing.filter((oldBox) => !incoming.some((newBox) => boxesOverlapSignificantly(oldBox, newBox)));
+    return [...kept, ...incoming];
+  }
+
+  async function readPageCache() {
+    try {
+      const key = getPageCacheKey();
+      const stored = await chrome.storage.local.get(key);
+      const entry = stored[key];
+      if (entry && Array.isArray(entry.bubbles)) {
+        return entry.bubbles;
+      }
+    } catch {
+      // Storage unavailable or context invalidated
+    }
+    return [];
+  }
+
+  async function savePageCache(bubbles) {
+    try {
+      const key = getPageCacheKey();
+      const now = Date.now();
+      const { [CACHE_INDEX_KEY]: rawIndex = [] } = await chrome.storage.local.get(CACHE_INDEX_KEY);
+      const index = Array.isArray(rawIndex) ? rawIndex.filter((item) => item?.key && item.key !== key) : [];
+      index.push({ key, updatedAt: now });
+
+      const keysToRemove = [];
+      while (index.length > MAX_CACHED_PAGES) {
+        const oldest = index.shift();
+        if (oldest?.key) keysToRemove.push(oldest.key);
+      }
+
+      await chrome.storage.local.set({
+        [key]: { bubbles, updatedAt: now },
+        [CACHE_INDEX_KEY]: index
+      });
+
+      if (keysToRemove.length > 0) {
+        await chrome.storage.local.remove(keysToRemove);
+      }
+    } catch (err) {
+      console.warn('Could not save translation cache:', err);
+    }
+  }
+
+  async function deletePageCache() {
+    try {
+      const key = getPageCacheKey();
+      const { [CACHE_INDEX_KEY]: rawIndex = [] } = await chrome.storage.local.get(CACHE_INDEX_KEY);
+      const index = Array.isArray(rawIndex) ? rawIndex.filter((item) => item?.key && item.key !== key) : [];
+      await chrome.storage.local.remove(key);
+      await chrome.storage.local.set({ [CACHE_INDEX_KEY]: index });
+    } catch {
+      // ignore
+    }
+  }
+
+  function hideOverlay() {
+    if (!shadowRoot) return;
+    layerEl.classList.add('hidden');
+    toolbarEl.classList.add('hidden');
+    bubblesHidden = true;
+    if (toggleBtn) toggleBtn.textContent = 'Show';
+  }
+
+  async function clearOverlayAndCache() {
+    activeBubbles = [];
+    captureState = null;
+    await deletePageCache();
     if (!shadowRoot) return;
     layerEl.innerHTML = '';
     layerEl.style.transform = '';
     layerEl.classList.remove('hidden');
     toolbarEl.classList.add('hidden');
     bubblesHidden = false;
-    captureState = null;
+    if (toggleBtn) toggleBtn.textContent = 'Hide';
   }
 
   function showStatus(text, isError = false) {
@@ -257,33 +354,29 @@
     statusEl.classList.toggle('error', isError);
   }
 
-  async function renderBubbles(bubbles) {
+  async function drawAbsoluteBubbles(bubbles, statusText) {
     ensureHost();
+    activeBubbles = bubbles;
     bubblesHidden = false;
+    if (toggleBtn) toggleBtn.textContent = 'Hide';
     layerEl.classList.remove('hidden');
     layerEl.innerHTML = '';
 
     if (!bubbles || bubbles.length === 0) {
-      showStatus('No manga text detected on screen.');
+      showStatus(statusText || 'No manga text detected on screen.');
       return;
     }
 
-    if (!captureState) {
-      snapshotCapturePosition();
-    }
-
-    const { viewportWidth, viewportHeight } = captureState;
     const fragment = document.createDocumentFragment();
     const created = [];
 
     for (const bubble of bubbles) {
-      const [ymin, xmin, ymax, xmax] = bubble.box_2d;
       const box = document.createElement('div');
       box.className = `bubble ${bubble.kind || 'dialogue'}`;
-      box.style.top = `${(ymin / 1000) * viewportHeight}px`;
-      box.style.left = `${(xmin / 1000) * viewportWidth}px`;
-      box.style.height = `${Math.max(20, ((ymax - ymin) / 1000) * viewportHeight)}px`;
-      box.style.width = `${Math.max(24, ((xmax - xmin) / 1000) * viewportWidth)}px`;
+      box.style.top = `${bubble.y}px`;
+      box.style.left = `${bubble.x}px`;
+      box.style.height = `${bubble.height}px`;
+      box.style.width = `${bubble.width}px`;
       box.textContent = bubble.spanish;
       if (bubble.original) {
         box.title = `Original: ${bubble.original} (hover fades overlay)`;
@@ -303,14 +396,61 @@
       });
     });
 
-    showStatus(`${bubbles.length} ${bubbles.length === 1 ? 'bubble' : 'bubbles'} translated · Esc to clear`);
+    showStatus(statusText);
+  }
+
+  async function renderNewBubbles(rawBubbles) {
+    if (!captureState) {
+      snapshotCapturePosition();
+    }
+
+    const { viewportWidth, viewportHeight, scrollX, scrollY } = captureState;
+    const incoming = (rawBubbles || []).map((bubble) => {
+      const [ymin, xmin, ymax, xmax] = bubble.box_2d;
+      return {
+        x: Math.round((xmin / 1000) * viewportWidth + scrollX),
+        y: Math.round((ymin / 1000) * viewportHeight + scrollY),
+        width: Math.max(24, Math.round(((xmax - xmin) / 1000) * viewportWidth)),
+        height: Math.max(20, Math.round(((ymax - ymin) / 1000) * viewportHeight)),
+        spanish: bubble.spanish,
+        original: bubble.original || '',
+        kind: bubble.kind || 'dialogue'
+      };
+    });
+
+    const existing = activeBubbles.length > 0 ? activeBubbles : await readPageCache();
+
+    if (incoming.length === 0) {
+      if (existing.length > 0) {
+        await drawAbsoluteBubbles(existing, `No new text here · ${existing.length} saved on this page`);
+      } else {
+        await drawAbsoluteBubbles([], 'No manga text detected on screen.');
+      }
+      return;
+    }
+
+    const merged = mergeBubbles(existing, incoming);
+    await savePageCache(merged);
+    await drawAbsoluteBubbles(
+      merged,
+      `${incoming.length} translated (${merged.length} saved on page) · Esc to hide`
+    );
+  }
+
+  async function restoreCachedTranslations() {
+    const cached = await readPageCache();
+    if (cached.length === 0) return;
+    await drawAbsoluteBubbles(
+      cached,
+      `${cached.length} cached ${cached.length === 1 ? 'bubble' : 'bubbles'} restored · Esc to hide`
+    );
   }
 
   window.addEventListener('scroll', scheduleScrollSync, { capture: true, passive: true });
 
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && toolbarEl && !toolbarEl.classList.contains('hidden')) {
-      clearOverlay();
+      hideOverlay();
     }
   });
 
@@ -338,7 +478,7 @@
       }
 
       if (message?.type === 'RENDER_BUBBLES') {
-        await renderBubbles(message.bubbles);
+        await renderNewBubbles(message.bubbles);
         sendResponse({ ok: true });
         return;
       }
@@ -350,7 +490,7 @@
       }
 
       if (message?.type === 'CLEAR_OVERLAY') {
-        clearOverlay();
+        await clearOverlayAndCache();
         sendResponse({ ok: true });
         return;
       }
@@ -360,4 +500,6 @@
 
     return true;
   });
+
+  restoreCachedTranslations();
 })();
