@@ -1,4 +1,49 @@
-export const DEFAULT_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_MODEL = 'gemini-3.8-flash';
+
+export async function listAvailableModels(apiKey) {
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('Enter your API key first to load available models.');
+  }
+
+  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+    headers: {
+      'x-goog-api-key': apiKey.trim()
+    }
+  });
+
+  if (!response.ok) {
+    let message = `Failed to load models (${response.status})`;
+    try {
+      const errBody = await response.json();
+      if (errBody?.error?.message) message = errBody.error.message;
+    } catch {
+      // keep default message
+    }
+    throw new Error(message);
+  }
+
+  const data = await response.json();
+  const models = Array.isArray(data?.models) ? data.models : [];
+
+  return models
+    .filter(
+      (m) =>
+        typeof m.name === 'string' &&
+        m.name.startsWith('models/gemini') &&
+        Array.isArray(m.supportedGenerationMethods) &&
+        m.supportedGenerationMethods.includes('generateContent')
+    )
+    .map((m) => ({
+      id: m.name.replace(/^models\//, ''),
+      label: m.displayName ? `${m.displayName} (${m.name.replace(/^models\//, '')})` : m.name.replace(/^models\//, '')
+    }))
+    .sort((a, b) => {
+      const aFlash = a.id.includes('flash') ? 0 : 1;
+      const bFlash = b.id.includes('flash') ? 0 : 1;
+      if (aFlash !== bFlash) return aFlash - bFlash;
+      return b.id.localeCompare(a.id);
+    });
+}
 
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',

@@ -6,9 +6,16 @@ const DEFAULT_SETTINGS = {
   includeSfx: false
 };
 
+const RETIRED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro']);
+
 async function getSettings() {
   const stored = await chrome.storage.local.get(Object.keys(DEFAULT_SETTINGS));
-  return { ...DEFAULT_SETTINGS, ...stored };
+  const settings = { ...DEFAULT_SETTINGS, ...stored };
+  if (RETIRED_MODELS.has(settings.model)) {
+    settings.model = DEFAULT_MODEL;
+    await chrome.storage.local.set({ model: DEFAULT_MODEL });
+  }
+  return settings;
 }
 
 async function getActiveTab() {
