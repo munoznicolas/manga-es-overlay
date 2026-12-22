@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Manga ES Overlay",
   "version": "1.2.0",
-  "description": "Translates English, Korean, Japanese, and Chinese manga/manhwa/manhua pages to Spanish with an in-page overlay and PDF side panel powered by Google Gemini.",
+  "description": "Translate manga, manhwa, and manhua pages into Spanish with an in-page overlay or PDF side panel using Google Gemini.",
   "permissions": [
     "tabs",
     "scripting",
