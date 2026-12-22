@@ -12,6 +12,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      zip_name: ${{ steps.meta.outputs.zip_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,6 +34,12 @@ jobs:
         run: |
           zip -r "${{ steps.meta.outputs.zip_name }}" manifest.json icons src
 
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-zip
+          path: ${{ steps.meta.outputs.zip_name }}
+
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -45,3 +53,44 @@ jobs:
               --title "Manga ES Overlay ${TAG}" \
               --generate-notes
           fi
+
+  publish_cws:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Chrome Web Store secrets
+        id: check
+        env:
+          HAS_ID: ${{ secrets.CWS_EXTENSION_ID != '' }}
+          HAS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID != '' }}
+          HAS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET != '' }}
+          HAS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN != '' }}
+        run: |
+          if [[ "$HAS_ID" == "true" && "$HAS_CLIENT_ID" == "true" && "$HAS_CLIENT_SECRET" == "true" && "$HAS_REFRESH_TOKEN" == "true" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Chrome Web Store secrets not configured yet; skipping CWS publish. See docs/chrome-web-store.md."
+          fi
+
+      - name: Download extension ZIP artifact
+        if: steps.check.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: extension-zip
+
+      - name: Upload and publish to Chrome Web Store
+        if: steps.check.outputs.ready == 'true'
+        env:
+          EXTENSION_ID: ${{ secrets.CWS_EXTENSION_ID }}
+          CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+        run: |
+          npx --yes chrome-webstore-upload-cli@3.2.0 upload \
+            --source "${{ needs.release.outputs.zip_name }}" \
+            --extension-id "$EXTENSION_ID" \
+            --client-id "$CLIENT_ID" \
+            --client-secret "$CLIENT_SECRET" \
+            --refresh-token "$REFRESH_TOKEN" \
+            --auto-publish
