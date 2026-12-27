@@ -1,6 +1,18 @@
-import { listAvailableModels, DEFAULT_MODEL, DEFAULT_SOURCE_LANGUAGE } from '../gemini.js';
+import {
+  listAvailableModels,
+  listLocalModels,
+  DEFAULT_PROVIDER,
+  DEFAULT_MODEL,
+  DEFAULT_LOCAL_URL,
+  DEFAULT_LOCAL_MODEL,
+  DEFAULT_SOURCE_LANGUAGE
+} from '../gemini.js';
 
+const providerSelect = document.getElementById('provider');
+const apiKeyField = document.getElementById('api-key-field');
+const localUrlField = document.getElementById('local-url-field');
 const apiKeyInput = document.getElementById('api-key');
+const localUrlInput = document.getElementById('local-url');
 const sourceLanguageSelect = document.getElementById('source-language');
 const langBadge = document.getElementById('lang-badge');
 const modelSelect = document.getElementById('model');
@@ -39,20 +51,40 @@ function populateModelSelect(models, preferredModel) {
   modelSelect.value = hasPreferred ? preferredModel : models[0].id;
 }
 
+function syncProviderUI() {
+  const isLocal = providerSelect.value === 'local';
+  apiKeyField.style.display = isLocal ? 'none' : '';
+  localUrlField.style.display = isLocal ? '' : 'none';
+}
+
+function getCurrentSettingsPayload() {
+  return {
+    provider: providerSelect.value,
+    apiKey: apiKeyInput.value.trim(),
+    localUrl: localUrlInput.value.trim() || DEFAULT_LOCAL_URL,
+    model: modelSelect.value,
+    sourceLanguage: sourceLanguageSelect.value,
+    includeSfx: includeSfxCheckbox.checked
+  };
+}
+
 async function refreshModels(preferredModel, silent = false) {
+  const isLocal = providerSelect.value === 'local';
   const apiKey = apiKeyInput.value.trim();
-  if (!apiKey) {
+  const localUrl = localUrlInput.value.trim() || DEFAULT_LOCAL_URL;
+
+  if (!isLocal && !apiKey) {
     if (!silent) setStatus('Enter your API key first to load available models.', 'error');
     return;
   }
 
   refreshModelsBtn.disabled = true;
-  if (!silent) setStatus('Loading available Gemini models...');
+  if (!silent) setStatus(isLocal ? 'Loading local models...' : 'Loading available Gemini models...');
 
   try {
-    const models = await listAvailableModels(apiKey);
+    const models = isLocal ? await listLocalModels(localUrl) : await listAvailableModels(apiKey);
     if (models.length === 0) {
-      if (!silent) setStatus('No Gemini models found for this API key.', 'error');
+      if (!silent) setStatus('No models found for this provider.', 'error');
       return;
     }
 
@@ -69,18 +101,31 @@ async function refreshModels(preferredModel, silent = false) {
 
 async function loadSettings() {
   const {
+    provider = DEFAULT_PROVIDER,
     apiKey = '',
+    localUrl = DEFAULT_LOCAL_URL,
     model = DEFAULT_MODEL,
     sourceLanguage = DEFAULT_SOURCE_LANGUAGE,
     includeSfx = false
-  } = await chrome.storage.local.get(['apiKey', 'model', 'sourceLanguage', 'includeSfx']);
+  } = await chrome.storage.local.get([
+    'provider',
+    'apiKey',
+    'localUrl',
+    'model',
+    'sourceLanguage',
+    'includeSfx'
+  ]);
 
+  providerSelect.value = provider === 'local' ? 'local' : DEFAULT_PROVIDER;
   apiKeyInput.value = apiKey;
+  localUrlInput.value = localUrl || DEFAULT_LOCAL_URL;
   sourceLanguageSelect.value = sourceLanguage;
   updateLangBadge(sourceLanguage);
   includeSfxCheckbox.checked = Boolean(includeSfx);
+  syncProviderUI();
 
-  const safeModel = RETIRED_MODELS.has(model) ? DEFAULT_MODEL : model;
+  const fallbackModel = providerSelect.value === 'local' ? DEFAULT_LOCAL_MODEL : DEFAULT_MODEL;
+  const safeModel = RETIRED_MODELS.has(model) ? fallbackModel : model || fallbackModel;
   if (Array.from(modelSelect.options).some((o) => o.value === safeModel)) {
     modelSelect.value = safeModel;
   } else {
@@ -95,10 +140,17 @@ async function loadSettings() {
     await chrome.storage.local.set({ model: safeModel });
   }
 
-  if (apiKey.trim()) {
+  if (providerSelect.value === 'local' || apiKey.trim()) {
     await refreshModels(safeModel, true);
   }
 }
+
+providerSelect.addEventListener('change', async () => {
+  syncProviderUI();
+  const preferred = providerSelect.value === 'local' ? DEFAULT_LOCAL_MODEL : DEFAULT_MODEL;
+  await chrome.storage.local.set({ provider: providerSelect.value });
+  await refreshModels(preferred, false);
+});
 
 sourceLanguageSelect.addEventListener('change', async () => {
   updateLangBadge(sourceLanguageSelect.value);
@@ -110,31 +162,21 @@ refreshModelsBtn.addEventListener('click', async () => {
 });
 
 saveBtn.addEventListener('click', async () => {
-  await chrome.storage.local.set({
-    apiKey: apiKeyInput.value.trim(),
-    model: modelSelect.value,
-    sourceLanguage: sourceLanguageSelect.value,
-    includeSfx: includeSfxCheckbox.checked
-  });
-  if (apiKeyInput.value.trim()) {
+  await chrome.storage.local.set(getCurrentSettingsPayload());
+  if (providerSelect.value === 'local' || apiKeyInput.value.trim()) {
     await refreshModels(modelSelect.value, true);
   }
   setStatus('Settings saved locally.', 'success');
 });
 
 translateBtn.addEventListener('click', async () => {
-  if (!apiKeyInput.value.trim()) {
+  if (providerSelect.value !== 'local' && !apiKeyInput.value.trim()) {
     setStatus('Add your Google AI Studio API key below first.', 'error');
     apiKeyInput.focus();
     return;
   }
 
-  await chrome.storage.local.set({
-    apiKey: apiKeyInput.value.trim(),
-    model: modelSelect.value,
-    sourceLanguage: sourceLanguageSelect.value,
-    includeSfx: includeSfxCheckbox.checked
-  });
+  await chrome.storage.local.set(getCurrentSettingsPayload());
 
   translateBtn.disabled = true;
   setStatus('Capturing and translating...');

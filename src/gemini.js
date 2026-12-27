@@ -1,4 +1,7 @@
+export const DEFAULT_PROVIDER = 'gemini';
 export const DEFAULT_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_LOCAL_URL = 'http://127.0.0.1:8080';
+export const DEFAULT_LOCAL_MODEL = 'qwen4';
 export const DEFAULT_SOURCE_LANGUAGE = 'auto';
 
 const LANGUAGE_LABELS = {
@@ -83,6 +86,23 @@ export async function listAvailableModels(apiKey) {
     });
 }
 
+export async function listLocalModels(localUrl = DEFAULT_LOCAL_URL) {
+  const cleanUrl = (localUrl || DEFAULT_LOCAL_URL).trim().replace(/\/+$/, '');
+  const response = await fetch(`${cleanUrl}/v1/models`, {
+    signal: AbortSignal.timeout(5000)
+  });
+
+  if (!response.ok) {
+    throw new Error(`Local server returned HTTP ${response.status}`);
+  }
+
+  const data = await response.json();
+  const models = Array.isArray(data?.data) ? data.data : [];
+  return models
+    .filter((m) => typeof m?.id === 'string' && m.id.trim())
+    .map((m) => ({ id: m.id.trim(), label: m.id.trim() }));
+}
+
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -137,13 +157,167 @@ function buildPrompt(includeSfx, sourceLanguage = DEFAULT_SOURCE_LANGUAGE) {
   ].join('\n');
 }
 
+const OPENAI_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    bubbles: {
+      type: 'array',
+      description: 'All comic/manga/manhwa speech bubbles, narration boxes, and captions visible in the image.',
+      items: {
+        type: 'object',
+        properties: {
+          box_2d: {
+            type: 'array',
+            items: { type: 'integer' },
+            description: 'Tight bounding box [ymin, xmin, ymax, xmax] normalized to 0-1000 around the text inside the speech bubble or box.'
+          },
+          original: {
+            type: 'string',
+            description: 'The original text found in this region.'
+          },
+          spanish: {
+            type: 'string',
+            description: 'Natural, idiomatic Spanish translation suitable for comic/manga dialogue.'
+          },
+          kind: {
+            type: 'string',
+            enum: ['dialogue', 'narration', 'sfx']
+          }
+        },
+        required: ['box_2d', 'spanish', 'kind'],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ['bubbles'],
+  additionalProperties: false
+};
+
+function parseBubblesJson(rawText, providerLabel) {
+  // Strip <think>...</think> reasoning blocks and optional markdown fences emitted by local models like Qwen4.
+  const withoutThink = String(rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fenced = withoutThink.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : withoutThink;
+
+  let parsed;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        parsed = JSON.parse(candidate.slice(start, end + 1));
+      } catch {
+        throw new Error(`Could not parse ${providerLabel} translation response.`);
+      }
+    } else {
+      throw new Error(`Could not parse ${providerLabel} translation response.`);
+    }
+  }
+
+  const bubbles = Array.isArray(parsed?.bubbles) ? parsed.bubbles : [];
+  return bubbles
+    .filter((b) => Array.isArray(b.box_2d) && b.box_2d.length === 4 && typeof b.spanish === 'string' && b.spanish.trim())
+    .map((b) => {
+      const [ymin, xmin, ymax, xmax] = b.box_2d.map((n) => Math.max(0, Math.min(1000, Number(n) || 0)));
+      return {
+        box_2d: [ymin, xmin, ymax, xmax],
+        original: typeof b.original === 'string' ? b.original.trim() : '',
+        spanish: b.spanish.trim(),
+        kind: b.kind || 'dialogue'
+      };
+    })
+    .filter((b) => b.box_2d[2] > b.box_2d[0] && b.box_2d[3] > b.box_2d[1]);
+}
+
+async function translateMangaImageLocal({
+  localUrl = DEFAULT_LOCAL_URL,
+  model = DEFAULT_LOCAL_MODEL,
+  imageDataUrl,
+  includeSfx = false,
+  sourceLanguage = DEFAULT_SOURCE_LANGUAGE
+}) {
+  const cleanUrl = (localUrl || DEFAULT_LOCAL_URL).trim().replace(/\/+$/, '');
+  const endpoint = `${cleanUrl}/v1/chat/completions`;
+
+  let response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Session-ID': 'manga-es-overlay'
+      },
+      body: JSON.stringify({
+        model: (model || DEFAULT_LOCAL_MODEL).trim(),
+        temperature: 0.2,
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'manga_translation',
+            strict: true,
+            schema: OPENAI_RESPONSE_SCHEMA
+          }
+        },
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image_url', image_url: { url: imageDataUrl } },
+              { type: 'text', text: buildPrompt(includeSfx, sourceLanguage) }
+            ]
+          }
+        ]
+      }),
+      signal: AbortSignal.timeout(120000)
+    });
+  } catch (err) {
+    if (err?.name === 'TimeoutError') {
+      throw new Error('Local model timed out after 120s. Qwen4 may still be loading or busy.');
+    }
+    throw new Error(`Could not reach local server at ${cleanUrl}. Make sure llama-swap is running.`);
+  }
+
+  if (!response.ok) {
+    let message = `Local server error (${response.status})`;
+    try {
+      const errBody = await response.json();
+      if (errBody?.error?.message) message = errBody.error.message;
+    } catch {
+      // keep default message
+    }
+    throw new Error(message);
+  }
+
+  const data = await response.json();
+  const rawText = data?.choices?.[0]?.message?.content;
+  if (!rawText) {
+    throw new Error('Local model returned an empty response.');
+  }
+
+  return parseBubblesJson(rawText, 'local model');
+}
+
 export async function translateMangaImage({
+  provider = DEFAULT_PROVIDER,
   apiKey,
+  localUrl = DEFAULT_LOCAL_URL,
   model = DEFAULT_MODEL,
   imageDataUrl,
   includeSfx = false,
   sourceLanguage = DEFAULT_SOURCE_LANGUAGE
 }) {
+  if (provider === 'local') {
+    return await translateMangaImageLocal({
+      localUrl,
+      model: model || DEFAULT_LOCAL_MODEL,
+      imageDataUrl,
+      includeSfx,
+      sourceLanguage
+    });
+  }
+
   if (!apiKey || !apiKey.trim()) {
     throw new Error('Missing Gemini API key. Open the extension popup to add your Google AI Studio API key.');
   }
@@ -218,24 +392,5 @@ export async function translateMangaImage({
     throw new Error('Gemini returned an empty response. Try again on a clearer manga page.');
   }
 
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    throw new Error('Could not parse Gemini translation response.');
-  }
-
-  const bubbles = Array.isArray(parsed?.bubbles) ? parsed.bubbles : [];
-  return bubbles
-    .filter((b) => Array.isArray(b.box_2d) && b.box_2d.length === 4 && typeof b.spanish === 'string' && b.spanish.trim())
-    .map((b) => {
-      const [ymin, xmin, ymax, xmax] = b.box_2d.map((n) => Math.max(0, Math.min(1000, Number(n) || 0)));
-      return {
-        box_2d: [ymin, xmin, ymax, xmax],
-        original: typeof b.original === 'string' ? b.original.trim() : '',
-        spanish: b.spanish.trim(),
-        kind: b.kind || 'dialogue'
-      };
-    })
-    .filter((b) => b.box_2d[2] > b.box_2d[0] && b.box_2d[3] > b.box_2d[1]);
+  return parseBubblesJson(rawText, 'Gemini');
 }

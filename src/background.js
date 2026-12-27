@@ -1,7 +1,16 @@
-import { translateMangaImage, DEFAULT_MODEL, DEFAULT_SOURCE_LANGUAGE } from './gemini.js';
+import {
+  translateMangaImage,
+  DEFAULT_PROVIDER,
+  DEFAULT_MODEL,
+  DEFAULT_LOCAL_URL,
+  DEFAULT_LOCAL_MODEL,
+  DEFAULT_SOURCE_LANGUAGE
+} from './gemini.js';
 
 const DEFAULT_SETTINGS = {
+  provider: DEFAULT_PROVIDER,
   apiKey: '',
+  localUrl: DEFAULT_LOCAL_URL,
   model: DEFAULT_MODEL,
   sourceLanguage: DEFAULT_SOURCE_LANGUAGE,
   includeSfx: false
@@ -111,7 +120,7 @@ async function captureTabImage(windowId) {
   });
 }
 
-const LOCK_TTL_MS = 45000;
+const LOCK_TTL_MS = 130000;
 
 async function isTranslationLocked() {
   const { translatingSince = 0 } = await chrome.storage.session.get('translatingSince');
@@ -137,7 +146,7 @@ async function handleTranslateInPage(tab) {
   }
 
   const settings = await getSettings();
-  if (!settings.apiKey.trim()) {
+  if (settings.provider !== 'local' && !settings.apiKey.trim()) {
     return {
       ok: false,
       needsApiKey: true,
@@ -163,8 +172,10 @@ async function handleTranslateInPage(tab) {
 
     const apiImageDataUrl = await downscaleImageDataUrl(rawImageDataUrl);
     const bubbles = await translateMangaImage({
+      provider: settings.provider,
       apiKey: settings.apiKey,
-      model: settings.model,
+      localUrl: settings.localUrl,
+      model: settings.provider === 'local' ? settings.model || DEFAULT_LOCAL_MODEL : settings.model,
       imageDataUrl: apiImageDataUrl,
       includeSfx: settings.includeSfx,
       sourceLanguage: settings.sourceLanguage
@@ -197,7 +208,7 @@ async function handleTranslateForSidePanel() {
   }
 
   const settings = await getSettings();
-  if (!settings.apiKey.trim()) {
+  if (settings.provider !== 'local' && !settings.apiKey.trim()) {
     return {
       ok: false,
       needsApiKey: true,
@@ -211,8 +222,10 @@ async function handleTranslateForSidePanel() {
     const imageDataUrl = await captureTabImage(tab.windowId);
     const apiImageDataUrl = await downscaleImageDataUrl(imageDataUrl);
     const bubbles = await translateMangaImage({
+      provider: settings.provider,
       apiKey: settings.apiKey,
-      model: settings.model,
+      localUrl: settings.localUrl,
+      model: settings.provider === 'local' ? settings.model || DEFAULT_LOCAL_MODEL : settings.model,
       imageDataUrl: apiImageDataUrl,
       includeSfx: settings.includeSfx,
       sourceLanguage: settings.sourceLanguage

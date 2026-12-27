@@ -32,14 +32,33 @@
       </section>
 
       <section class="settings">
-        <h2>Google Gemini Settings</h2>
+        <h2>Translation Provider</h2>
 
         <label class="field">
+          <span>Provider</span>
+          <select id="provider">
+            <option value="gemini">Google Gemini (API Key)</option>
+            <option value="local">Local (Qwen4 / OpenAI-compatible)</option>
+          </select>
+        </label>
+
+        <label id="api-key-field" class="field">
           <span>Google AI Studio API Key</span>
           <input
             id="api-key"
             type="password"
             placeholder="AIza..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+
+        <label id="local-url-field" class="field" style="display: none">
+          <span>Local Server URL</span>
+          <input
+            id="local-url"
+            type="url"
+            placeholder="http://127.0.0.1:8080"
             autocomplete="off"
             spellcheck="false"
           />
