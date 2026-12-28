@@ -118,7 +118,7 @@ const RESPONSE_SCHEMA = {
   required: ['bubbles']
 };
 
-function buildPrompt(includeSfx, sourceLanguage = DEFAULT_SOURCE_LANGUAGE) {
+export function buildPrompt(includeSfx, sourceLanguage = DEFAULT_SOURCE_LANGUAGE) {
   const sourceDesc = LANGUAGE_LABELS[sourceLanguage] || LANGUAGE_LABELS.auto;
   const sfxRule = includeSfx
     ? 'Include prominent sound effects (kind: "sfx") as well as dialogue and narration boxes.'
@@ -135,6 +135,22 @@ function buildPrompt(includeSfx, sourceLanguage = DEFAULT_SOURCE_LANGUAGE) {
     '3. Translate into natural, concise Spanish that fits comfortably inside the bubble (keep punctuation like ¡! and ¿?).',
     'If there is no comic/manga text visible, return {"bubbles": []}.'
   ].join('\n');
+}
+
+export function normalizeBubbles(parsed) {
+  const bubbles = Array.isArray(parsed?.bubbles) ? parsed.bubbles : [];
+  return bubbles
+    .filter((b) => Array.isArray(b.box_2d) && b.box_2d.length === 4 && typeof b.spanish === 'string' && b.spanish.trim())
+    .map((b) => {
+      const [ymin, xmin, ymax, xmax] = b.box_2d.map((n) => Math.max(0, Math.min(1000, Number(n) || 0)));
+      return {
+        box_2d: [ymin, xmin, ymax, xmax],
+        original: typeof b.original === 'string' ? b.original.trim() : '',
+        spanish: b.spanish.trim(),
+        kind: b.kind || 'dialogue'
+      };
+    })
+    .filter((b) => b.box_2d[2] > b.box_2d[0] && b.box_2d[3] > b.box_2d[1]);
 }
 
 export async function translateMangaImage({
@@ -225,17 +241,5 @@ export async function translateMangaImage({
     throw new Error('Could not parse Gemini translation response.');
   }
 
-  const bubbles = Array.isArray(parsed?.bubbles) ? parsed.bubbles : [];
-  return bubbles
-    .filter((b) => Array.isArray(b.box_2d) && b.box_2d.length === 4 && typeof b.spanish === 'string' && b.spanish.trim())
-    .map((b) => {
-      const [ymin, xmin, ymax, xmax] = b.box_2d.map((n) => Math.max(0, Math.min(1000, Number(n) || 0)));
-      return {
-        box_2d: [ymin, xmin, ymax, xmax],
-        original: typeof b.original === 'string' ? b.original.trim() : '',
-        spanish: b.spanish.trim(),
-        kind: b.kind || 'dialogue'
-      };
-    })
-    .filter((b) => b.box_2d[2] > b.box_2d[0] && b.box_2d[3] > b.box_2d[1]);
+  return normalizeBubbles(parsed);
 }

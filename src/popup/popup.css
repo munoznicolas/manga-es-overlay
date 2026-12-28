@@ -163,10 +163,44 @@ h2 {
   color: #52525b;
 }
 
+.provider-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid #d4d4d8;
+  background: #f4f4f5;
+}
+
+.segment-btn {
+  appearance: none;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: transparent;
+  color: #52525b;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.segment-btn.active {
+  background: #18181b;
+  color: #faf8f5;
+}
+
 .field {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.field-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: #71717a;
 }
 
 .field-header {

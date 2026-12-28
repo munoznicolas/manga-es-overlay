@@ -1,11 +1,63 @@
 import { translateMangaImage, DEFAULT_MODEL, DEFAULT_SOURCE_LANGUAGE } from './gemini.js';
+import {
+  translateMangaImagePool,
+  normalizePoolUrl,
+  DEFAULT_POOL_URL,
+  DEFAULT_POOL_MODEL
+} from './pool.js';
 
 const DEFAULT_SETTINGS = {
+  provider: 'gemini',
   apiKey: '',
   model: DEFAULT_MODEL,
+  poolUrl: DEFAULT_POOL_URL,
+  poolModel: DEFAULT_POOL_MODEL,
   sourceLanguage: DEFAULT_SOURCE_LANGUAGE,
   includeSfx: false
 };
+
+function validateProviderSettings(settings) {
+  if (settings.provider === 'pool') {
+    try {
+      normalizePoolUrl(settings.poolUrl);
+    } catch (err) {
+      return {
+        ok: false,
+        error: err.message
+      };
+    }
+    return { ok: true };
+  }
+
+  if (!settings.apiKey.trim()) {
+    return {
+      ok: false,
+      needsApiKey: true,
+      error: 'Please enter your Google AI Studio API key in the popup first.'
+    };
+  }
+  return { ok: true };
+}
+
+async function runTranslation(settings, imageDataUrl) {
+  if (settings.provider === 'pool') {
+    return await translateMangaImagePool({
+      poolUrl: settings.poolUrl,
+      model: settings.poolModel,
+      imageDataUrl,
+      includeSfx: settings.includeSfx,
+      sourceLanguage: settings.sourceLanguage
+    });
+  }
+
+  return await translateMangaImage({
+    apiKey: settings.apiKey,
+    model: settings.model,
+    imageDataUrl,
+    includeSfx: settings.includeSfx,
+    sourceLanguage: settings.sourceLanguage
+  });
+}
 
 const RETIRED_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro']);
 
@@ -111,7 +163,7 @@ async function captureTabImage(windowId) {
   });
 }
 
-const LOCK_TTL_MS = 45000;
+const LOCK_TTL_MS = 130000;
 
 async function isTranslationLocked() {
   const { translatingSince = 0 } = await chrome.storage.session.get('translatingSince');
@@ -137,12 +189,9 @@ async function handleTranslateInPage(tab) {
   }
 
   const settings = await getSettings();
-  if (!settings.apiKey.trim()) {
-    return {
-      ok: false,
-      needsApiKey: true,
-      error: 'Please enter your Google AI Studio API key in the popup first.'
-    };
+  const validation = validateProviderSettings(settings);
+  if (!validation.ok) {
+    return validation;
   }
 
   const canInject = !isLikelyRestrictedOrPdfUrl(tab.url) && (await ensureContentScript(tab.id));
@@ -162,13 +211,7 @@ async function handleTranslateInPage(tab) {
     await chrome.tabs.sendMessage(tab.id, { type: 'SHOW_LOADING' });
 
     const apiImageDataUrl = await downscaleImageDataUrl(rawImageDataUrl);
-    const bubbles = await translateMangaImage({
-      apiKey: settings.apiKey,
-      model: settings.model,
-      imageDataUrl: apiImageDataUrl,
-      includeSfx: settings.includeSfx,
-      sourceLanguage: settings.sourceLanguage
-    });
+    const bubbles = await runTranslation(settings, apiImageDataUrl);
 
     await chrome.tabs.sendMessage(tab.id, {
       type: 'RENDER_BUBBLES',
@@ -197,12 +240,9 @@ async function handleTranslateForSidePanel() {
   }
 
   const settings = await getSettings();
-  if (!settings.apiKey.trim()) {
-    return {
-      ok: false,
-      needsApiKey: true,
-      error: 'Please add your Google AI Studio API key in the extension popup first.'
-    };
+  const validation = validateProviderSettings(settings);
+  if (!validation.ok) {
+    return validation;
   }
 
   const tab = await getActiveTab();
@@ -210,13 +250,7 @@ async function handleTranslateForSidePanel() {
   try {
     const imageDataUrl = await captureTabImage(tab.windowId);
     const apiImageDataUrl = await downscaleImageDataUrl(imageDataUrl);
-    const bubbles = await translateMangaImage({
-      apiKey: settings.apiKey,
-      model: settings.model,
-      imageDataUrl: apiImageDataUrl,
-      includeSfx: settings.includeSfx,
-      sourceLanguage: settings.sourceLanguage
-    });
+    const bubbles = await runTranslation(settings, apiImageDataUrl);
 
     return {
       ok: true,

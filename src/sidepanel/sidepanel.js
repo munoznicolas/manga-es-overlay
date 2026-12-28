@@ -92,7 +92,7 @@ function renderResult({ imageDataUrl, bubbles }) {
 
 translateBtn.addEventListener('click', async () => {
   translateBtn.disabled = true;
-  setStatus('Capturing tab and translating with Gemini...');
+  setStatus('Capturing tab and translating...');
 
   try {
     const response = await chrome.runtime.sendMessage({ type: 'TRANSLATE_FOR_SIDEPANEL' });
